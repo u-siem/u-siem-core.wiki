@@ -1,7 +1,7 @@
 ## Rule design
 You can build and share your rules as a library with uSIEM.
 You have some examples in the [Alert uSIEM code](https://github.com/u-siem/u-siem-core/blob/main/src/components/alert.rs)
-
+Of course, this rules are designed for compatibility and re-usability, but its posible to have a RuleEngineComponents that does not use this format and implements SIGMA rules instead.
 ```rust
 let EXAMPLE_RULE_TACTICS : Vec<MitreTactics>= vec!(MitreTactics::TA0001);
 let EXAMPLE_RULE_TECHNIQUES : Vec<MitreTechniques> = vec!(MitreTechniques::T1007);

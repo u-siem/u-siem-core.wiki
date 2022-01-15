@@ -1,3 +1,14 @@
+Some notes before starting.
+
+You will see continuously the usage of *Cows*, particularly `Cow<'static, str>`. Cows reduces the number of memory allocations, allowing us to store a String or a &'static str. So we can add static fields like product=ASA or vendor=Cisco without allocating memory.
+```rust
+let log : SiemLog = SiemLog(.....);
+log.add_field("event_message", SiemField::Text(Cow::Owned(supermessage.to_string()));
+log.add_field("firewall_name", SiemField::Text(Cow::Borrowed("superfirewall"));
+log.add_field("dropped_packets", SiemField::I64(12.0));
+log.set_product("ASA");// Usage of Into<Cow<'static, str>>
+log.set_vendor(Cow::Borrowed("Cisco"));
+```
 ### Custom Component
 If you want to build your own components you only need to implement the trait SiemComponent that will allow the Kernel to manage the component.
 ```rust

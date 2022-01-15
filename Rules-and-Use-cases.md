@@ -133,11 +133,11 @@ pub type SharedKeyStore = fn(
 ) -> Box<dyn Future<Output = usize> + Unpin>;
 
 pub type SiemRuleMatchAsync =
-fn(
-    log : SiemLog,
-    key_store: SharedKeyStore,
-    datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
-) -> Box<dyn Future<Output = Option<(Option<SiemAlert>, Option<SiemTask>)>> + Unpin>;
+    fn(
+        log : Arc<SiemLog>,
+        key_store: SharedKeyStore,
+        datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
+    ) -> Box<dyn Future<Output = Option<(Option<SiemAlert>, Option<SiemTask>)>> + Unpin>;
 
 pub struct SiemRuleAsync {
     /// Name of the rule
@@ -167,9 +167,9 @@ static ref EXAMPLE_STATEFUL_RULE_SHARED: SiemRuleAsync = SiemRuleAsync {
 };
 
 fn example_async_rule(
-    log: SiemLog,
+    log: Arc<SiemLog>,
     key_store: SharedKeyStore,
-    datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
+    _datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
 ) -> Box<dyn Future<Output = Option<(Option<SiemAlert>, Option<SiemTask>)>> + Unpin> {
     Box::new(Box::pin(async move {
         if let SiemEvent::Auth(auth) = log.event() {
@@ -198,7 +198,7 @@ fn example_async_rule(
                             date: chrono::Utc::now().timestamp_millis(),
                             tags: vec![String::from("Critical")],
                             rule: String::from("ruleset::example::rule1"),
-                            log: log,
+                            log: (*log).clone(),
                             aggr_limit: chrono::Utc::now().timestamp_millis() + 60000,
                             aggr_key: key,
                         }),
@@ -236,14 +236,14 @@ async fn test_async_rule() {
         }),
     }));
     let res =
-    async_rule(log.clone(), key_store_example, Arc::new(BTreeMap::new()))
+    async_rule(Arc::new(log.clone()), key_store_example, Arc::new(BTreeMap::new()))
             .await;
     if let Some(_) = res {
         panic!("Must not match now");
     }
     log.set_event_created(5);
     let res1 =
-    async_rule(log, key_store_example, Arc::new(BTreeMap::new())).await;
+    async_rule(Arc::new(log), key_store_example, Arc::new(BTreeMap::new())).await;
     if let Some(res) = res1 {
         if let Some(alert) = res.0 {
             assert_eq!(
@@ -260,6 +260,6 @@ async fn test_async_rule() {
 
 ```
 
-The async rule is simple and elegant, but it comes with a cost, as its more difficult to work with them  with its lifetime restrictions.
+The async rule is simple and elegant, but it comes with a cost: we need to ARC the SiemLog object, because of its lifetime restrictions (only 'static is allowed to be pased as a reference).
 
 So, to create an AsyncRule, one needs to implement the type SiemRuleMatchAsync.

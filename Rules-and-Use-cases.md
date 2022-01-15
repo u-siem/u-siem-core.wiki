@@ -118,3 +118,148 @@ pub struct SiemAutomatedStep {
     pub description : &'static str
 }
 ```
+
+
+## Async Rules
+
+Caution: Still in its early stages of development.
+
+```rust
+/// Adds the *timestamp* to the *key_name* key and returns the number of elements stored after removing the elements older than *remove_older*
+pub type SharedKeyStore = fn(
+    key_name: String,
+    timestamp: i64,
+    remove_older: i64,
+) -> Box<dyn Future<Output = usize> + Unpin>;
+
+pub type SiemRuleMatchAsync =
+fn(
+    log : SiemLog,
+    key_store: SharedKeyStore,
+    datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
+) -> Box<dyn Future<Output = Option<(Option<SiemAlert>, Option<SiemTask>)>> + Unpin>;
+
+pub struct SiemRuleAsync {
+    /// Name of the rule
+    pub name: &'static str,
+    /// Name of the Service applied to match this rule
+    pub service: &'static str,
+    /// A description of the rule to be showed in the UI
+    pub description: &'static str,
+    /// Includes templateS for this rule. used to generate the alert description
+    pub templates: &'static BTreeMap<&'static str, &'static str>,
+    /// Sets the mapping of languages to be used in each tenant
+    pub tenants: &'static BTreeMap<&'static str, &'static str>,
+    /// tactics and techniques covered by this rule
+    pub mitre: (&'static Vec<MitreTactics>, &'static Vec<MitreTechniques>),
+    /// List of datasets needed by this rule
+    pub needed_datasets: &'static Vec<SiemDatasetType>,
+}
+
+static ref EXAMPLE_STATEFUL_RULE_SHARED: SiemRuleAsync = SiemRuleAsync {
+    name: "ExampleRuleAsync",
+    description: "An example rule",
+    service: "Example",
+    templates: &EXAMPLE_STATEFUL_RULE_TEMPLATES,
+    tenants: &EXAMPLE_RULE_TENANTS,
+    mitre: (&EXAMPLE_RULE_TACTICS, &EXAMPLE_RULE_TECHNIQUES),
+    needed_datasets: &EXAMPLE_RULE_DATASETS,
+};
+
+fn example_async_rule(
+    log: SiemLog,
+    key_store: SharedKeyStore,
+    datasets: Arc<BTreeMap<SiemDatasetType, SiemDataset>>,
+) -> Box<dyn Future<Output = Option<(Option<SiemAlert>, Option<SiemTask>)>> + Unpin> {
+    Box::new(Box::pin(async move {
+        if let SiemEvent::Auth(auth) = log.event() {
+            if auth.outcome() != &LoginOutcome::FAIL {
+                return None;
+            }
+            if let AuthLoginType::Remote(rmt) = auth.login_type() {
+                let timestamp = log.event_created();
+                let remove_older = timestamp - 60000;
+                let key = format!(
+                    "{}|{}|{}",
+                    EXAMPLE_STATEFUL_RULE_SHARED.name, rmt.domain, rmt.user_name
+                );
+                let n_elements = key_store(key.clone(), timestamp, remove_older).await;
+                if n_elements > 4 {
+                    let description = EXAMPLE_STATEFUL_RULE_SHARED
+                        .get_template_for_log(&log)
+                        .replace("$domain", &rmt.domain)
+                        .replace("$username", &rmt.user_name)
+                        .replace("$number", &n_elements.to_string());
+                    return Some((
+                        Some(SiemAlert {
+                            title: String::from("Stateful example"),
+                            description,
+                            severity: AlertSeverity::CRITICAL,
+                            date: chrono::Utc::now().timestamp_millis(),
+                            tags: vec![String::from("Critical")],
+                            rule: String::from("ruleset::example::rule1"),
+                            log: log,
+                            aggr_limit: chrono::Utc::now().timestamp_millis() + 60000,
+                            aggr_key: key,
+                        }),
+                        None, // No automatic Task, only the alert
+                    ));
+                }
+            }
+        }
+        return None;
+    }))
+}
+
+fn key_store_example(_a : String, b : i64, _c : i64) -> Box<dyn Future<Output = usize> + Unpin>{
+    Box::new(Box::pin(async move {
+        if b > 4 {
+            b as usize
+        }else{
+            0
+        }
+    }))
+}
+
+#[async_std::test]
+async fn test_async_rule() {
+    let async_rule : SiemRuleMatchAsync = example_async_rule;
+    let mut log = SiemLog::new(String::from("This is a log example"), 0, SiemIp::V4(0));
+    log.set_tenant(Cow::Borrowed("Contoso"));
+    log.set_event(SiemEvent::Auth(AuthEvent {
+        hostname: Cow::Borrowed("hostname1"),
+        outcome: LoginOutcome::FAIL,
+        login_type: AuthLoginType::Remote(RemoteLogin {
+            domain: Cow::Borrowed("CNMS"),
+            source_address: Cow::Borrowed("10.10.10.10"),
+            user_name: Cow::Borrowed("cancamusa"),
+        }),
+    }));
+    let res =
+    async_rule(log.clone(), key_store_example, Arc::new(BTreeMap::new()))
+            .await;
+    if let Some(_) = res {
+        panic!("Must not match now");
+    }
+    log.set_event_created(5);
+    let res1 =
+    async_rule(log, key_store_example, Arc::new(BTreeMap::new())).await;
+    if let Some(res) = res1 {
+        if let Some(alert) = res.0 {
+            assert_eq!(
+                alert.description,
+                "Alert for user CNMS\\cancamusa. 5 login errors in less than a minute"
+            );
+        } else {
+            panic!("Must return an alert");
+        }
+    } else {
+        panic!("Rule must match");
+    }
+}
+
+```
+
+The async rule is simple and elegant, but it comes with a cost, as its more difficult to work with them  with its lifetime restrictions.
+
+So, to create an AsyncRule, one needs to implement the type SiemRuleMatchAsync.

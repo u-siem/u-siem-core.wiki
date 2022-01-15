@@ -1,0 +1,1 @@
+uSiem (micro SIEM) is a Rust framework for building a SIEM ( Security Information and Event Management ).
